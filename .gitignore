@@ -1,0 +1,14 @@
+# 密钥
+.env
+
+# 数据库
+data.db
+
+# 构建产物
+target/
+
+# macOS
+.DS_Store
+
+# 本地设置
+.claude/settings.local.json

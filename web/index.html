@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stock AI</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f5f5f5; color: #333; }
+  .container { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 20px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 15px; margin-bottom: 12px; color: #666; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input { padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; width: 200px; }
+  button { padding: 8px 16px; background: #4f46e5; color: #fff; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; }
+  button:hover { background: #4338ca; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eee; }
+  th { color: #999; font-weight: 500; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+  .tag-buy { background: #dcfce7; color: #16a34a; }
+  .tag-sell { background: #fee2e2; color: #dc2626; }
+  .tag-wait { background: #fef9c3; color: #a16207; }
+  .risk-low { color: #16a34a; } .risk-mid { color: #a16207; } .risk-high { color: #dc2626; }
+  .price-up { color: #dc2626; } .price-down { color: #16a34a; }
+  .msg { padding: 10px; border-radius: 6px; margin-top: 8px; font-size: 13px; }
+  .msg-ok { background: #dcfce7; color: #16a34a; }
+  .msg-err { background: #fee2e2; color: #dc2626; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #4f46e5; border-radius: 50%; animation: spin .6s linear infinite; margin-right: 6px; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty { text-align: center; color: #999; padding: 40px; }
+  .reload { color: #4f46e5; cursor: pointer; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>📈 Stock AI</h1>
+
+  <div class="card">
+    <h2>触发分析</h2>
+    <form id="analyze-form">
+      <input id="code-input" placeholder="股票代码，如 600519、AAPL" required>
+      <button type="submit" id="analyze-btn">分析</button>
+      <label style="font-size:13px;color:#999"><input type="checkbox" id="dry-run"> dry-run</label>
+    </form>
+    <div id="analyze-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>智能问答</h2>
+    <form id="ask-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="ask-code" placeholder="股票代码" style="width:140px" required>
+      <input id="ask-question" placeholder="提问，如：最近走势如何？支撑位在哪？" style="flex:1;min-width:260px" required>
+      <button type="submit" id="ask-btn">提问</button>
+    </form>
+    <div id="chat-history" style="max-height:400px;overflow-y:auto;margin-top:12px;font-size:13px"></div>
+  </div>
+
+  <div class="card">
+    <h2>分析历史 <span class="reload" onclick="loadHistory()">刷新</span></h2>
+    <div id="history"></div>
+  </div>
+</div>
+
+<script>
+const API = '';
+
+function fmt(n) { return typeof n === 'number' ? n.toFixed(2) : ''; }
+function fmtPct(n) { return typeof n === 'number' ? (n > 0 ? '+' : '') + n.toFixed(2) + '%' : ''; }
+
+function tag(action) {
+  if (/买入/.test(action)) return 'tag-buy';
+  if (/卖出/.test(action)) return 'tag-sell';
+  return 'tag-wait';
+}
+function riskCls(level) {
+  if (/低/.test(level)) return 'risk-low';
+  if (/高/.test(level)) return 'risk-high';
+  return 'risk-mid';
+}
+
+async function loadHistory() {
+  const el = document.getElementById('history');
+  try {
+    const res = await fetch(API + '/api/history?limit=30');
+    const json = await res.json();
+    if (!json.ok || !json.data || !json.data.length) {
+      el.innerHTML = '<div class="empty">暂无记录</div>';
+      return;
+    }
+    const rows = json.data.map(r => `
+      <tr>
+        <td><b>${r.code}</b></td>
+        <td>${r.name}</td>
+        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.summary}">${r.summary}</td>
+        <td><span class="tag ${tag(r.action)}">${r.action}</span></td>
+        <td><span class="${riskCls(r.risk_level)}">${r.risk_level}</span></td>
+        <td>${r.buy_price ? fmt(r.buy_price) : '-'}</td>
+        <td>${r.stop_loss ? fmt(r.stop_loss) : '-'}</td>
+        <td>${r.target_price ? fmt(r.target_price) : '-'}</td>
+        <td style="font-size:11px;color:#999">${r.created_at?.slice(0,16) || ''}</td>
+      </tr>
+    `).join('');
+    el.innerHTML = `<table><thead><tr>
+      <th>代码</th><th>名称</th><th>结论</th><th>操作</th><th>风险</th>
+      <th>买入</th><th>止损</th><th>目标</th><th>时间</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  } catch(e) {
+    el.innerHTML = '<div class="empty">加载失败: ' + e.message + '</div>';
+  }
+}
+
+document.getElementById('analyze-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = document.getElementById('code-input').value.trim();
+  if (!code) return;
+  const dryRun = document.getElementById('dry-run').checked;
+  const btn = document.getElementById('analyze-btn');
+  const msg = document.getElementById('analyze-msg');
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>分析中...';
+  msg.innerHTML = '';
+
+  try {
+    const res = await fetch(API + `/api/analyze?code=${encodeURIComponent(code)}&dry_run=${dryRun}`, { method: 'POST' });
+    const json = await res.json();
+    if (!json.ok) {
+      msg.innerHTML = `<div class="msg msg-err">${json.error}</div>`;
+    } else {
+      const d = json.data;
+      msg.innerHTML = `<div class="msg msg-ok"><pre style="white-space:pre-wrap;font-family:inherit;margin:0;line-height:1.7">${d.report}</pre></div>`;
+      setTimeout(loadHistory, 500);
+    }
+  } catch(err) {
+    msg.innerHTML = `<div class="msg msg-err">请求失败: ${err.message}</div>`;
+  }
+  btn.disabled = false;
+  btn.textContent = '分析';
+});
+
+// ─── 追问 ───
+document.getElementById('ask-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = document.getElementById('ask-code').value.trim();
+  const question = document.getElementById('ask-question').value.trim();
+  if (!code || !question) return;
+
+  const btn = document.getElementById('ask-btn');
+  const history = document.getElementById('chat-history');
+  const qDiv = document.createElement('div');
+  qDiv.innerHTML = `<div style="margin:8px 0;padding:4px 0"><b style="color:#4f46e5">${code}</b> ${question}<br><span class="spinner"></span><span style="color:#999">思考中...</span></div>`;
+  history.appendChild(qDiv);
+  history.scrollTop = history.scrollHeight;
+  btn.disabled = true;
+
+  try {
+    const res = await fetch(API + '/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, question })
+    });
+    const json = await res.json();
+    qDiv.innerHTML = json.ok
+      ? `<div style="margin:8px 0;padding:4px 0"><b style="color:#4f46e5">${code}</b> ${question}<br><div style="margin-top:4px;padding:8px 12px;background:#f8f9ff;border-radius:6px;white-space:pre-wrap">${json.data.answer}</div><span style="font-size:11px;color:#999">${json.data.quote}</span></div>`
+      : `<div style="margin:8px 0;padding:4px 0"><b style="color:#4f46e5">${code}</b> ${question}<br><span style="color:#dc2626">${json.error}</span></div>`;
+  } catch(err) {
+    qDiv.innerHTML = `<div style="margin:8px 0;padding:4px 0"><span style="color:#dc2626">请求失败: ${err.message}</span></div>`;
+  }
+  history.scrollTop = history.scrollHeight;
+  btn.disabled = false;
+  document.getElementById('ask-question').value = '';
+});
+
+loadHistory();
+</script>
+</body>
+</html>
