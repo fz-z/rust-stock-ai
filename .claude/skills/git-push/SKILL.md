@@ -1,36 +1,59 @@
 ---
 name: git-push
-description: Push local commits to the remote GitHub repository. Use this skill whenever the user says "推送", "push", "推到远程", "上传到 GitHub", or after completing a set of changes and wanting to sync to remote.
+description: Push local commits to the remote GitHub repository. Use this skill whenever the user says "推送", "push", "推到远程", "上传到 GitHub".
 ---
 
-# Git Push to Remote
+# Git Push with Change Summary
 
-Push local commits to GitHub in one step.
+Before every push, summarize what changed and let the user confirm.
 
 ## Process
 
-### Step 1: Check current state
+### Step 1: Check uncommitted changes
 
 ```bash
-git status --short && echo "---" && git log --oneline -3 && echo "---" && git remote -v
+git status --short
 ```
 
-If there are uncommitted changes, ask the user: "有未提交的改动，要一起提交吗？" 
+If uncommitted: ask "有未提交的改动，要一起提交吗？" If yes, ask for message, `git add -A && git commit -m "..."`.
 
-If yes, ask for a commit message, then:
+### Step 2: Generate push summary
+
 ```bash
-git add -A
-git commit -m "<message>"
+git fetch origin 2>&1
 ```
 
-If no, proceed with push only.
+Check commits ahead:
 
-### Step 2: Push
+```bash
+git log origin/main..HEAD --oneline 2>&1
+```
+
+If empty → "已经是最新的，没有需要推送的内容" and stop.
+
+If has commits, for each commit show:
+
+```bash
+git diff --stat origin/main..HEAD
+git log origin/main..HEAD --format="%h %s"
+```
+
+Then summarize in human language:
+
+- **改动范围**：修改了哪些文件/模块
+- **功能影响**：新增了什么、修复了什么、是否影响已有功能
+- **风险提示**：是否涉及 API 变更、数据库 schema 变更、配置文件变更
+
+### Step 3: Ask confirmation
+
+Present the summary and ask: "确认推送以上变更？"
+
+### Step 4: Push
 
 ```bash
 git push 2>&1
 ```
 
-### Step 3: Report
+### Step 5: Report
 
-Show the result — branch name, remote URL, and list of commits pushed.
+Show pushed branch, remote URL, and commit range.
