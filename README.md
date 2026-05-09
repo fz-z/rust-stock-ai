@@ -51,6 +51,13 @@ stock history -c 600519 --limit 50  # 按代码筛选
 # 启动企业微信智能机器人（双向交互）
 stock bot
 
+# 查看大盘指数
+stock market
+
+# 板块推荐
+stock recommend --sector 白酒
+stock recommend --sector BK0477 -n 2
+
 # 启动 Web 服务（浏览器打开 http://localhost:8080）
 stock serve
 stock serve --port 3000
@@ -92,6 +99,13 @@ stock serve --port 3000
 ### 大盘复盘
 - 通过 TickFlow 拉取 7 大指数：上证、深证、创业板、科创50、上证50、沪深300、中证500
 - 生成 Markdown 表格报告，合并到通知消息中
+
+### 板块推荐（`stock recommend`）
+
+- 按行业板块自动筛选优质股：技术面打分初筛 → LLM 横向对比精选
+- 支持板块名称（白酒）或东方财富板块代码（BK0477）
+- 数据源：东方财富免费板块 API 优先，Tushare 行业分类 fallback
+- 打分维度：趋势、动量、超买超卖、量价、乖离（满分 100 分）
 
 ### 通知推送
 - 支持企业微信、飞书、钉钉、自定义 Webhook 四种渠道
@@ -161,7 +175,10 @@ rust-stock-ai/
     │   ├── tickflow.rs       # TickFlow（A 股行情 + 大盘指数）
     │   ├── eastmoney.rs      # 东方财富（免费 A 股/港股）
     │   ├── tushare.rs        # Tushare（A 股 K 线增强）
+    │   ├── akshare.rs        # 雪球（A股兜底）
+    │   ├── sector.rs         # 板块数据（东方财富 + Tushare fallback）
     │   ├── akshare.rs        # 雪球（A 股兜底）
+    │   ├── sector.rs         # 板块数据（东方财富 + Tushare fallback）
     │   └── yfinance.rs       # YFinance（美股/港股兜底）
     ├── llm.rs                # LLM 客户端 + 结果解析
     ├── llm/
@@ -169,8 +186,11 @@ rust-stock-ai/
     ├── indicator.rs          # 技术指标（MA/MACD/KDJ/RSI/布林带/量比）
     ├── news.rs               # Anspire 新闻搜索
     ├── notify.rs             # 多渠道通知推送
+    ├── pipeline.rs           # 共享分析流水线
+    ├── recommend.rs          # 板块推荐引擎
+    ├── strategy.rs           # 五线开花均线策略
     ├── storage.rs            # SQLite 持久化
-    ├── web.rs                # Axum Web 服务
+    ├── web.rs                # Axum Web 服务（含 /api/recommend）
     └── wxbot.rs              # 企业微信智能机器人 WebSocket
 ```
 
