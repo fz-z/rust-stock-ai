@@ -132,3 +132,41 @@ LLM Prompt（横向对比）
 - 不做基本面/财务数据筛选（当前数据源无此能力）
 - 不做回测验证
 - 不在第一阶段支持港股/美股板块（东方财富板块体系以 A 股为主）
+
+## 实施结果
+
+### 新增文件
+
+| 文件 | 内容 |
+|------|------|
+| `src/data/sector.rs` | `SectorProvider` trait + 东方财富实现 + Tushare fallback + `MultiSectorProvider` |
+| `src/recommend.rs` | 技术面打分引擎（5 维度 100 分）+ 推荐流水线 + LLM 横向对比 Prompt |
+
+### 修改文件
+
+| 文件 | 改动 |
+|------|------|
+| `src/data.rs` | 添加 `pub mod sector;` |
+| `src/lib.rs` | 添加 `pub mod recommend;` + 重新导出 `MultiSectorProvider`、`run_recommend` 等 |
+| `src/main.rs` | `Command::Recommend` 子命令 + `serve` 模式初始化 `MultiSectorProvider` |
+| `src/web.rs` | `AppState` 增加 `sector` 字段 + `POST /api/recommend` 路由和处理函数 |
+
+### 使用方式
+
+```bash
+# CLI
+stock recommend --sector 白酒              # 板块名称
+stock recommend --sector BK0477 -n 2      # 板块代码 + 指定数量
+
+# API
+curl -X POST localhost:8080/api/recommend \
+  -H "Content-Type: application/json" \
+  -d '{"sector":"白酒","count":3}'
+```
+
+### 验证结果
+
+- `cargo check` — 通过
+- `cargo test` — 21 测试全部通过（含 4 个新增：3 个打分 + 1 个板块解析）
+- `cargo clippy` — 无新增 lint 问题
+- `stock recommend --help` — CLI 帮助正常显示

@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
+use crate::data::sector::MultiSectorProvider;
 use crate::data::tickflow::TickFlowProvider;
 use crate::llm::{AnalysisResult, LlmClient};
 use crate::news::{NewsClient, format_news_with_limit};
 use crate::notify::{format_rich_report, NotifyClient, NotifyConfig};
 use crate::pipeline::analyze_stock;
+use crate::recommend;
 use crate::storage::Storage;
 use crate::MultiProvider;
 
@@ -29,6 +31,7 @@ pub struct AppState {
     pub llm: Option<Arc<LlmClient>>,
     pub news: Option<Arc<NewsClient>>,
     pub tickflow: Option<Arc<TickFlowProvider>>,
+    pub sector: Arc<MultiSectorProvider>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/history/{code}", get(filter_history))
         .route("/api/analyze", post(trigger_analyze))
         .route("/api/ask", post(ask_followup))
+        .route("/api/recommend", post(recommend_stocks))
         .fallback_service(ServeDir::new("web"))
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -318,4 +322,83 @@ RSI6:{:.1} RSI12:{:.1}
         answer,
         quote: format!("{} {:.2} ({:+.2}%)", quote.name, quote.price, quote.change_percent),
     }))
+}
+
+// ─── 板块推荐 ───
+
+#[derive(Deserialize)]
+struct RecommendRequest {
+    sector: String,
+    #[serde(default = "default_count")]
+    count: usize,
+}
+
+fn default_count() -> usize { 3 }
+
+#[derive(Serialize)]
+struct RecommendResponse {
+    sector: String,
+    total: usize,
+    recommendations: Vec<RecommendItem>,
+}
+
+#[derive(Serialize)]
+struct RecommendItem {
+    code: String,
+    name: String,
+    score: u32,
+    price: f64,
+    change_pct: f64,
+    reason: String,
+    action: String,
+    risk_level: String,
+    buy_price: Option<f64>,
+    stop_loss: Option<f64>,
+    target_price: Option<f64>,
+}
+
+async fn recommend_stocks(
+    State(state): State<AppState>,
+    Json(req): Json<RecommendRequest>,
+) -> Result<Json<ApiResponse<RecommendResponse>>, StatusCode> {
+    if req.sector.trim().is_empty() {
+        return Ok(err("sector is required"));
+    }
+
+    let sector = req.sector.trim().to_string();
+    let count = req.count.max(1).min(5);
+
+    match recommend::run_recommend(
+        &sector,
+        count,
+        Arc::clone(&state.provider),
+        &state.sector,
+        state.news.as_deref(),
+        state.llm.as_deref(),
+    ).await {
+        Ok(result) => {
+            let items: Vec<RecommendItem> = result.recommendations.into_iter().map(|r| {
+                RecommendItem {
+                    code: r.code,
+                    name: r.name,
+                    score: r.score,
+                    price: r.price,
+                    change_pct: r.change_pct,
+                    reason: r.reason,
+                    action: r.action,
+                    risk_level: r.risk_level,
+                    buy_price: r.buy_price,
+                    stop_loss: r.stop_loss,
+                    target_price: r.target_price,
+                }
+            }).collect();
+
+            Ok(ok(RecommendResponse {
+                sector: result.sector,
+                total: result.total,
+                recommendations: items,
+            }))
+        }
+        Err(e) => Ok(err(&e)),
+    }
 }

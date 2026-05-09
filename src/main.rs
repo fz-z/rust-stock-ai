@@ -7,7 +7,7 @@ use stock_ai::config::{override_from_args, Config};
 use stock_ai::notify::{format_rich_report, NotifyClient, NotifyConfig};
 use stock_ai::pipeline::analyze_stock;
 use stock_ai::storage::Storage;
-use stock_ai::{AnalysisResult, KLine, LlmClient, LlmConfig, MultiProvider, NewsClient, Quote};
+use stock_ai::{AnalysisResult, KLine, LlmClient, LlmConfig, MultiProvider, MultiSectorProvider, NewsClient, Quote};
 
 #[derive(Parser, Debug)]
 #[command(name = "stock-ai")]
@@ -59,6 +59,16 @@ enum Command {
     Bot,
     /// 查看大盘指数
     Market,
+    /// 从指定行业板块推荐优质股
+    Recommend {
+        /// 板块名称或代码（如 白酒、BK0477）
+        #[arg(long, short)]
+        sector: String,
+
+        /// 推荐数量，默认 3
+        #[arg(long, short = 'n', default_value = "3")]
+        count: usize,
+    },
 }
 
 /// 单只股票的分析流程（共享流水线，返回行情+K线用于丰富推送）
@@ -149,6 +159,7 @@ async fn main() {
                     .timeout(std::time::Duration::from_secs(15))
                     .build()
                     .expect("Failed to create HTTP client");
+                let sector = Arc::new(MultiSectorProvider::new(http_client.clone()));
                 let news = std::env::var("ANSPIRE_API_KEY").ok().map(|_| {
                     Arc::new(NewsClient::new(http_client.clone()))
                 });
@@ -156,7 +167,7 @@ async fn main() {
                     Arc::new(stock_ai::data::tickflow::TickFlowProvider::new(http_client))
                 });
 
-                let state = stock_ai::web::AppState { storage, provider, llm, news, tickflow };
+                let state = stock_ai::web::AppState { storage, provider, llm, news, tickflow, sector };
                 let app = stock_ai::web::router(state);
                 let addr = format!("0.0.0.0:{}", port);
                 tracing::info!("Web 服务启动: http://localhost:{}", port);
@@ -231,6 +242,81 @@ async fn main() {
                     }
                     Ok(_) => println!("暂无大盘数据"),
                     Err(e) => tracing::error!("大盘指数获取失败: {}", e),
+                }
+                return;
+            }
+            Command::Recommend { sector, count } => {
+                let config = match Config::from_env() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::error!("配置加载失败: {}", e);
+                        process::exit(1);
+                    }
+                };
+
+                let provider = Arc::new(MultiProvider::new());
+                let http_client = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(30))
+                    .build()
+                    .expect("Failed to create HTTP client");
+                let sector_provider = MultiSectorProvider::new(http_client.clone());
+
+                let llm = LlmConfig::from_env().map(|cfg| {
+                    tracing::info!("LLM: {} @ {}", cfg.model, cfg.base_url);
+                    LlmClient::new(cfg)
+                });
+
+                let news = std::env::var("ANSPIRE_API_KEY").ok().map(|_| {
+                    NewsClient::new(http_client)
+                });
+
+                tracing::info!("板块推荐: {} (数量: {})", sector, count);
+
+                match stock_ai::run_recommend(
+                    sector,
+                    *count,
+                    Arc::clone(&provider),
+                    &sector_provider,
+                    news.as_ref(),
+                    llm.as_ref(),
+                ).await {
+                    Ok(result) => {
+                        println!("\n📊 板块: {}（共 {} 只成分股）\n", result.sector, result.total);
+                        for (i, r) in result.recommendations.iter().enumerate() {
+                            println!("{}. {} ({})  得分: {}/100  ${:.2}  {:+.2}%",
+                                i + 1, r.name, r.code, r.score, r.price, r.change_pct);
+                            println!("   理由: {}", r.reason);
+                            println!("   操作: {}  风险: {}", r.action, r.risk_level);
+                            if let Some(bp) = r.buy_price {
+                                println!("   买入: {:.2}  止损: {:.2}  目标: {:.2}",
+                                    bp,
+                                    r.stop_loss.unwrap_or(0.0),
+                                    r.target_price.unwrap_or(0.0));
+                            }
+                            println!();
+                        }
+
+                        // 推送通知
+                        if !config.no_notify {
+                            if let Some(cfg) = stock_ai::notify::NotifyConfig::from_env() {
+                                let notifier = stock_ai::notify::NotifyClient::new(cfg);
+                                let mut msg = format!("📊 板块推荐: {}\n\n", result.sector);
+                                for (i, r) in result.recommendations.iter().enumerate() {
+                                    msg.push_str(&format!(
+                                        "{}. {} ({})  {}/100分  {:.2}\n理由: {}\n操作: {} 风险: {}\n\n",
+                                        i + 1, r.name, r.code, r.score,
+                                        r.price, r.reason, r.action, r.risk_level
+                                    ));
+                                }
+                                let _ = notifier.send_markdown("板块推荐", &msg).await;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!("推荐失败: {}", e);
+                        eprintln!("推荐失败: {}", e);
+                        process::exit(1);
+                    }
                 }
                 return;
             }
@@ -352,7 +438,7 @@ async fn main() {
             for (code, result, quote, klines) in &results {
                 msg.push_str("━━━━━━━━━━━━━━━━━━\n");
                 msg.push_str(&format_rich_report(code, result, quote, klines));
-                msg.push_str("\n");
+                msg.push('\n');
             }
 
             let title = if results.len() == 1 {

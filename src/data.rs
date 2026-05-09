@@ -8,6 +8,7 @@ use thiserror::Error;
 
 pub mod akshare;
 pub mod eastmoney;
+pub mod sector;
 pub mod tickflow;
 pub mod tushare;
 pub mod yfinance;
